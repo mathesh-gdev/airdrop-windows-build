@@ -1,0 +1,58 @@
+[workspace]
+
+[package]
+name = "airdrop-windows-client"
+description = "Airdrop resident Windows client adapter reusing Freefall v0.3.1 core and Windows backends"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "airdrop-windows-client"
+path = "src/main.rs"
+
+[dependencies]
+freefall-client-core = { path = "../upstream/freefall/clients/core" }
+freefall-protocol = { path = "../upstream/freefall/clients/protocol" }
+freefall-windows = { path = "../upstream/freefall/clients/windows" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+getrandom = "=0.4.4"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.62.2"
+features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+lto = false
+codegen-units = 4
+strip = true

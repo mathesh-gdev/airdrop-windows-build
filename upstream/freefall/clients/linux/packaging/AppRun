@@ -1,0 +1,127 @@
+#!/bin/sh
+# Freefall AppImage entry point.
+#
+#   Freefall.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
+#                                      none is running, then the client
+#   Freefall.AppImage brain [flags]    run only the brain (loopback)
+#   Freefall.AppImage client [flags]   run only the client
+#   Freefall.AppImage stop             stop the running client (works on every
+#                                      desktop; bind it to a key)
+#
+# Client flags: freefall-linux --help. Dry-run is the default mode; full
+# screen is the default capture, --private NAME binds one app instead.
+set -eu
+HERE="$(dirname "$(readlink -f "$0")")"
+PY="$HERE/python/bin/python3"
+CLIENT="$HERE/usr/bin/freefall-linux"
+export PYTHONNOUSERSITE=1
+
+brain() {
+  exec "$PY" -I -c 'import sys; from freefall.cli import main; sys.argv[0] = "freefall-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"
+}
+
+listening() {
+  "$PY" -I -c 'import socket, sys; s = socket.socket(); s.settimeout(0.3); sys.exit(s.connect_ex(("127.0.0.1", 8765)))'
+}
+
+# The install command for PipeWire's library on this distribution.
+pipewire_install() {
+  release=${FREEFALL_OS_RELEASE:-/etc/os-release}
+  ids=
+  if [ -r "$release" ]; then
+    ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' "$release" | tr -d '"' | tr '\n' ' ')
+  fi
+  case " $ids " in
+    *" debian "* | *" ubuntu "*) echo "sudo apt install libpipewire-0.3-0t64   (older releases: libpipewire-0.3-0)" ;;
+    *" fedora "* | *" rhel "* | *" centos "*) echo "sudo dnf install pipewire-libs" ;;
+    *" arch "*) echo "sudo pacman -S libpipewire" ;;
+    *" suse "* | *" opensuse "*) echo "sudo zypper install libpipewire-0_3-0" ;;
+    *) echo "your distribution's PipeWire library package (it provides libpipewire-0.3.so.0)" ;;
+  esac
+}
+
+# The client is linked against PipeWire's library for Wayland screen capture.
+# It is not in the AppImage: it has to match the PipeWire on this computer.
+# Without it the client cannot even start, so say what to install instead.
+need_pipewire() {
+  [ -e "$HERE/usr/share/freefall/needs-libpipewire" ] || return 0
+  "$PY" -I -c 'import ctypes; ctypes.CDLL("libpipewire-0.3.so.0")' 2>/dev/null && return 0
+  {
+    echo "error: Freefall's Linux client needs PipeWire's library (libpipewire-0.3.so.0), and this system does not have it."
+    echo "Install it with: $(pipewire_install)"
+    echo "Then start Freefall again."
+  } >&2
+  exit 1
+}
+
+case "${1:-}" in
+  brain) shift; brain "$@" ;;
+  client) shift; need_pipewire; exec "$CLIENT" "$@" ;;
+  # Only writes the stop file: no brain is started and no screen is opened
+  # (the client binary still needs PipeWire's library to load).
+  stop) shift; need_pipewire; exec "$CLIENT" stop "$@" ;;
+esac
+
+need_pipewire
+
+# Only the token made below proves a brain; never one from the environment.
+unset FREEFALL_OWNER_TOKEN FREEFALL_OWNER_BRAIN
+# A brain already listens: the client uses it. If it is another Freefall's
+# brain, which serves only the Freefall that started it, the client says so in
+# plain words and exits 3 (close the other Freefall first).
+if listening; then
+  exec "$CLIENT" "$@"
+fi
+BRAIN=
+CLIENT_PID=
+# True when $1 is a process this shell started and has not reaped: its parent
+# is this shell. A saved process ID that has been reaped and reused by another
+# program fails this, so nothing found by name, by port or by chance is stopped.
+owned() {
+  [ -n "$1" ] && [ "$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null)" = "$$" ]
+}
+# Stop and reap the brain and client this script started. $! covers a child
+# started just before a signal arrived, when its ID is not saved yet.
+cleanup() {
+  trap '' INT TERM
+  for pid in "$CLIENT_PID" "$BRAIN" "${!:-}"; do
+    if owned "$pid"; then kill "$pid" 2>/dev/null || true; fi
+  done
+  for pid in "$CLIENT_PID" "$BRAIN" "${!:-}"; do
+    [ -z "$pid" ] || wait "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# A fresh 32-byte owner token for the brain started here. The brain reads it
+# once; the client proves it holds the same token and checks the brain's
+# answer before anything is sent, so a program that only holds the port gets
+# nothing (same handshake as the Mac app). A brain this script did not start
+# (the exec above) gets no token, and the client says it is not verified.
+FREEFALL_OWNER_TOKEN=$("$PY" -I -c 'import secrets; print(secrets.token_hex(32))')
+FREEFALL_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session
+export FREEFALL_OWNER_TOKEN FREEFALL_OWNER_BRAIN
+# The brain keeps the shell's keys, but a hosted safety check or speech-to-text
+# only when named (public #1250); `Freefall.AppImage brain` run by hand does not add it.
+( brain --only-named-hosted ) &
+BRAIN=$!
+i=0
+until listening; do
+  i=$((i + 1))
+  if [ "$i" -gt 100 ] || ! kill -0 "$BRAIN" 2>/dev/null; then
+    echo "the brain did not start" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+# Wait in the shell so it can run a signal trap without waiting for a foreground client.
+# Save stdin before the shell gives the asynchronous command /dev/null.
+{
+  "$CLIENT" "$@" <&3 3<&- &
+  CLIENT_PID=$!
+} 3<&0
+status=0
+wait "$CLIENT_PID" || status=$?
+CLIENT_PID=
+exit "$status"
