@@ -18,13 +18,13 @@ use std::time::{Duration, Instant};
 
 use confirm::{ConfirmGate, PendingConfirmView};
 use fast_capture::{CaptureProfile, CaptureStageTiming, TargetHealth, check_target_health};
-use freefall_client_core::backend::{Accessibility, AxAction, Backends, Input, ProcessProbe};
+use freefall_client_core::backend::{Accessibility, AxAction, Input};
 use freefall_client_core::fakes;
 use freefall_client_core::lines::{self, Line};
 use freefall_client_core::media::{self, MediaKind};
 use freefall_client_core::owner;
 use freefall_client_core::plan::{self, Mapping};
-use freefall_client_core::privacy::{self, CaptureScope, FrameGuard, TargetBinding, private_display};
+use freefall_client_core::privacy::{self, CaptureScope, FrameGuard, ProcessProbe, TargetBinding, WindowInfo};
 use freefall_client_core::protocol::*;
 use freefall_client_core::safety::{self, Decision, InputArbiter, UserEvent};
 use freefall_client_core::transport::{Incoming, Transport, WsTransport};
@@ -277,6 +277,24 @@ impl freefall_client_core::backend::Capture for TimingCaptureWrapper {
         }
         res
     }
+}
+
+fn pick_private_display(binding: TargetBinding, displays: &[DisplayInfo], windows: &[WindowInfo]) -> Option<u32> {
+    let win = windows.iter().find(|w| w.on_screen && w.owner == binding)?;
+    let (wx, wy, ww, wh) = (win.rect[0], win.rect[1], win.rect[2], win.rect[3]);
+    displays
+        .iter()
+        .map(|d| {
+            let x1 = wx.max(d.origin[0]);
+            let y1 = wy.max(d.origin[1]);
+            let x2 = (wx + ww).min(d.origin[0] + d.width_pt);
+            let y2 = (wy + wh).min(d.origin[1] + d.height_pt);
+            let area = (x2 - x1).max(0.0) * (y2 - y1).max(0.0);
+            (d.id, area)
+        })
+        .filter(|(_, area)| *area > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
 }
 
 fn into_focused_field(line: &Line) -> bool {
@@ -852,7 +870,7 @@ impl Resident {
                             let displays = self.capture.displays();
                             let display = match displays.as_slice() {
                                 [only] => only.id,
-                                _ => private_display(binding, &displays, &self.capture.windows()).unwrap_or(1),
+                                _ => pick_private_display(binding, &displays, &self.capture.windows()).unwrap_or(1),
                             };
                             self.scope = CaptureScope::Private { display, binding, name: name.into() };
                             self.guard = FrameGuard::new(&self.scope);
@@ -1021,7 +1039,7 @@ fn run(opts: Opts) -> Result<(), String> {
                 (Some(name), Some(binding)) => {
                     let display = match displays.as_slice() {
                         [only] => only.id,
-                        _ => private_display(binding, &displays, &fast.windows())
+                        _ => pick_private_display(binding, &displays, &fast.windows())
                             .ok_or_else(|| format!("no visible window of {name:?} on any display"))?,
                     };
                     CaptureScope::Private { display, binding, name: name.clone() }

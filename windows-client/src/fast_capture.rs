@@ -4,9 +4,7 @@
 //!
 //! Preserves exact coordinate mapping and password-manager black-out redaction.
 
-#[cfg(windows)]
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -80,6 +78,7 @@ pub struct TargetHealth {
 
 #[cfg(windows)]
 mod imp {
+    use std::collections::HashMap;
     use std::mem::ManuallyDrop;
 
     use freefall_client_core::backend::{Capture, Frame};
