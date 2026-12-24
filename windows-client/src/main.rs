@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use confirm::{ConfirmGate, PendingConfirmView};
 use fast_capture::{CaptureProfile, CaptureStageTiming, TargetHealth, check_target_health};
-use freefall_client_core::backend::{Accessibility, AxAction, Input};
+use freefall_client_core::backend::{Accessibility, AxAction, Capture, Input};
 use freefall_client_core::fakes;
 use freefall_client_core::lines::{self, Line};
 use freefall_client_core::media::{self, MediaKind};
